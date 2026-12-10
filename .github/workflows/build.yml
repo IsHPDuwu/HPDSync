@@ -40,7 +40,9 @@ jobs:
         run: uv sync --locked --no-dev --extra desktop --group build
 
       - name: Bundle HPDSync
-        run: uv run --no-sync pyinstaller --noconfirm --onedir --windowed --name HPDSync --collect-all RinUI --add-data "ui:ui" main.py
+        env:
+          UV_NO_SYNC: 'true'
+        run: uv run pyinstaller --noconfirm --clean HPDSync.spec
 
       - name: Archive Windows build
         if: runner.os == 'Windows'

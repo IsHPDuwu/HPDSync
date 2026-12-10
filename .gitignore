@@ -3,7 +3,6 @@
 /test_workspace/
 /build/
 /dist/
-/HPDSync.spec
 __pycache__/
 .pytest_cache/
 *.sqlite*

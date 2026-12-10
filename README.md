@@ -26,8 +26,10 @@ Linux 桌面须提供 Qt 兼容的窗口系统；托盘需要桌面环境支持�
 
 ```console
 uv sync --locked --no-dev --python 3.12 --extra desktop --group build
-uv run --no-sync pyinstaller --noconfirm --onedir --windowed --name HPDSync --collect-all RinUI --add-data "ui:ui" main.py
+uv run pyinstaller --noconfirm --clean HPDSync.spec
 ```
+
+打包配置会排除未使用的 Qt 模块，并限制原生 QML 插件集合。添加新的 Qt QML 导入时，请检查 `packaging/hooks/hook-PySide6.QtQml.py` 并重新验证发行包启动。
 
 ## 配置和删除行为
 

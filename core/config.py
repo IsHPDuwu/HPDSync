@@ -48,6 +48,7 @@ class BackupTask(Task):
     endpoint_id: str = Field(min_length=1)
     subdirectory: str = ''
     interval_minutes: int = Field(default=0, ge=0, le=10080)
+    watch_enabled: bool = False
 
     @field_validator('subdirectory')
     @classmethod

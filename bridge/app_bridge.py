@@ -8,13 +8,16 @@ from uuid import uuid4
 
 from dotenv import dotenv_values, set_key, unset_key
 from loguru import logger
-from PySide6.QtCore import QObject, Property, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, Property, Qt, QTimer, Signal, Slot
 
 from core.config import BackupTask, Config, Settings, StorageEndpoint
 from core.database import Database
 from core.engine import SyncEngine
 from core.storage.local import LocalStorage
 from core.storage.webdav import OpenListWebDAV
+from core.watcher import DirectoryWatcher
+
+WATCH_DEBOUNCE_MS = 5000
 
 
 class AppBridge(QObject):
@@ -24,6 +27,7 @@ class AppBridge(QObject):
     completed = Signal(bool, str)
     log = Signal(str)
     _finished = Signal(bool, str)
+    _watch_event = Signal(str, int)
     requestQuit = Signal()
 
     def __init__(self, data: Path, env: Path):
@@ -35,7 +39,11 @@ class AppBridge(QObject):
         self.config = Config.model_validate_json(self.path.read_text(encoding='utf-8')) if self.path.exists() else Config()
         self._busy = False
         self._due = {}
+        self._watchers = {}
+        self._watch_generation = 0
+        self._pending_reruns = {}
         self._finished.connect(self._on_finished)
+        self._watch_event.connect(self._on_watch_event, Qt.ConnectionType.QueuedConnection)
         ready = threading.Event()
 
         def event_loop():
@@ -57,6 +65,7 @@ class AppBridge(QObject):
         self.timer.setInterval(1000)
         self.timer.timeout.connect(self._schedule)
         self.timer.start()
+        self._refresh_watchers()
 
     @Property('QVariantList', notify=configChanged)
     def tasks(self):
@@ -105,7 +114,56 @@ class AppBridge(QObject):
         pending.write_text(config.model_dump_json(indent=2), encoding='utf-8')
         pending.replace(self.path)
         self.config = config
+        self._refresh_watchers()
         self.configChanged.emit()
+
+    def _refresh_watchers(self):
+        desired = {task.id: (task.source.absolute(), tuple(task.exclusions))
+                   for task in self.config.tasks if task.watch_enabled}
+        for task_id, (_, _, fingerprint, _) in list(self._watchers.items()):
+            if desired.get(task_id) != fingerprint:
+                self._close_watcher(task_id)
+        for task_id, fingerprint in desired.items():
+            if task_id in self._watchers:
+                continue
+            self._watch_generation += 1
+            token = self._watch_generation
+            source, rules = fingerprint
+            try:
+                watcher = DirectoryWatcher(source.resolve(strict=True), rules,
+                                           lambda key=task_id, gen=token: self._watch_event.emit(key, gen))
+                try:
+                    watcher.start()
+                except (OSError, RuntimeError):
+                    watcher.close()
+                    raise
+            except (OSError, RuntimeError) as exc:
+                logger.warning('Cannot watch source {}: {}', source, exc)
+                continue
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setTimerType(Qt.TimerType.PreciseTimer)
+            timer.setInterval(WATCH_DEBOUNCE_MS)
+            timer.timeout.connect(lambda key=task_id: self._watch_ready(key))
+            self._watchers[task_id] = (watcher, timer, fingerprint, token)
+
+    def _close_watcher(self, task_id):
+        watcher, timer, _, _ = self._watchers.pop(task_id)
+        timer.stop()
+        timer.deleteLater()
+        self._pending_reruns.pop(task_id, None)
+        watcher.close()
+
+    @Slot(str, int)
+    def _on_watch_event(self, task_id, token):
+        entry = self._watchers.get(task_id)
+        if entry and entry[3] == token:
+            self._pending_reruns.pop(task_id, None)
+            entry[1].start()
+
+    def _watch_ready(self, task_id):
+        self._pending_reruns[task_id] = None
+        self._schedule()
 
     def _validate_config(self, **changes):
         config = Config.model_validate({**self.config.model_dump(), **changes})
@@ -216,6 +274,7 @@ class AppBridge(QObject):
         task = next((t for t in self.config.tasks if t.id == task_id), None)
         if task is None or self._busy:
             return
+        self._pending_reruns.pop(task_id, None)
         self._busy = True
         self.busyChanged.emit()
         self._due[task.id] = time.monotonic() + task.interval_minutes * 60
@@ -223,6 +282,9 @@ class AppBridge(QObject):
 
     def _schedule(self):
         if self._busy:
+            return
+        if self._pending_reruns:
+            self.runTask(next(iter(self._pending_reruns)))
             return
         now = time.monotonic()
         for task in self.config.tasks:
@@ -263,6 +325,7 @@ class AppBridge(QObject):
         self._busy = False
         self.busyChanged.emit()
         self.completed.emit(success, message)
+        self._schedule()
 
     @Slot()
     def quit(self):
@@ -273,6 +336,8 @@ class AppBridge(QObject):
 
     def shutdown(self):
         self.timer.stop()
+        for task_id in list(self._watchers):
+            self._close_watcher(task_id)
         self.loop.call_soon_threadsafe(self.loop.stop)
         self.thread.join()
         for sink in self.sinks:

@@ -13,6 +13,7 @@ def test_old_tasks_keep_their_destinations(tmp_path):
     local, remote = config.tasks
     assert local.id == 'local' and config.endpoint(local.endpoint_id).root == target
     assert local.subdirectory == ''
+    assert local.watch_enabled is False and remote.watch_enabled is False
     assert remote.id == 'remote' and remote.endpoint_id == DEFAULT_WEBDAV
     assert remote.subdirectory == 'backup/sub'
     assert config.endpoint(DEFAULT_WEBDAV).env_keys() == ('WEBDAV_URL', 'WEBDAV_USER', 'WEBDAV_PASS')

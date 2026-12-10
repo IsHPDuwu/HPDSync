@@ -71,6 +71,7 @@ ColumnLayout {
             exclusions.text = task ? task.exclusions.join("\n") : ""
             strict.checked = task ? task.strict_hash : false
             verify.checked = task ? task.verify_remote : false
+            watch.checked = task ? task.watch_enabled : false
             error = ""
             open()
         }
@@ -99,6 +100,7 @@ ColumnLayout {
                 C.CheckBox { id: strict; text: "Strict hash" }
                 C.CheckBox { id: verify; text: "Verify target" }
             }
+            C.CheckBox { id: watch; text: "实时监听文件变化（自动增量备份）" }
             C.Label { Layout.fillWidth: true; text: editor.error; visible: text.length > 0; wrapMode: Text.Wrap }
             RowLayout {
                 C.Button { text: "Remove task"; visible: editor.taskId !== ""; onClicked: removeConfirm.open() }
@@ -111,7 +113,7 @@ ColumnLayout {
                             id: editor.taskId, name: taskName.text.trim(), source: source.text.trim(),
                             endpoint_id: endpointPicker.currentValue, subdirectory: subdirectory.text.trim(), delete_policy: policy.currentText,
                             interval_minutes: interval.value, exclusions: exclusions.text.split("\n").filter(s => s.length),
-                            strict_hash: strict.checked, verify_remote: verify.checked
+                            strict_hash: strict.checked, verify_remote: verify.checked, watch_enabled: watch.checked
                         })
                         if (!editor.error) editor.close()
                     }

@@ -10,6 +10,7 @@ from RinUI.core.config import RINUI_PATH
 from bridge.app_bridge import AppBridge
 
 ROOT = Path(__file__).resolve().parent
+RESOURCES = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
 
 
 def create_window(app, bridge, silent):
@@ -20,7 +21,7 @@ def create_window(app, bridge, silent):
     context.setContextProperty('ThemeManager', rin.theme_manager)
     context.setContextProperty('backendBridge', bridge)
     context.setContextProperty('hasTray', tray_available)
-    rin.engine.load(QUrl.fromLocalFile(str((ROOT / 'ui' / 'MainWindow.qml').resolve())))
+    rin.engine.load(QUrl.fromLocalFile(str((RESOURCES / 'ui' / 'MainWindow.qml').resolve())))
     if not rin.engine.rootObjects():
         raise RuntimeError('Cannot load HPDSync QML')
     window = rin.engine.rootObjects()[0]
@@ -70,7 +71,8 @@ def main():
     app.setApplicationName('HPDSync')
     app.setQuitOnLastWindowClosed(False)
     data = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
-    bridge = AppBridge(data, ROOT / '.env')
+    env = (data if getattr(sys, 'frozen', False) else ROOT) / '.env'
+    bridge = AppBridge(data, env)
     bridge.requestQuit.connect(app.quit)
     try:
         rin, tray = create_window(app, bridge, args.silent)

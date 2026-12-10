@@ -1,0 +1,82 @@
+name: Build HPDSync
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: HPDSync-windows-x64
+            archive: HPDSync-windows-x64.zip
+          - os: ubuntu-latest
+            artifact: HPDSync-linux-x64
+            archive: HPDSync-linux-x64.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+          enable-cache: true
+
+      - name: Install Qt runtime libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libopengl0 libdbus-1-3 libx11-xcb1 \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1
+
+      - name: Sync build dependencies
+        run: uv sync --locked --no-dev --extra desktop --group build
+
+      - name: Bundle HPDSync
+        run: uv run --no-sync pyinstaller --noconfirm --onedir --windowed --name HPDSync --collect-all RinUI --add-data "ui:ui" main.py
+
+      - name: Archive Windows build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist/HPDSync -DestinationPath '${{ matrix.archive }}'
+
+      - name: Archive Linux build
+        if: runner.os == 'Linux'
+        run: tar -C dist -czf '${{ matrix.archive }}' HPDSync
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.archive }}
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          assets=(release-assets/HPDSync-windows-x64.zip release-assets/HPDSync-linux-x64.tar.gz)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" --verify-tag --generate-notes
+          fi

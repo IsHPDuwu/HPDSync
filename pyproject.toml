@@ -9,6 +9,7 @@ desktop = ["PySide6", "RinUI"]
 
 [dependency-groups]
 dev = ["pytest", "pytest-asyncio"]
+build = ["pyinstaller>=6,<7"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

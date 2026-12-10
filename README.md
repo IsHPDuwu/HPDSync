@@ -16,6 +16,19 @@ Linux 桌面须提供 Qt 兼容的窗口系统；托盘需要桌面环境支持�
 
 开机自启不会自动注册。Windows 可在任务计划程序中创建“登录时”任务：程序使用 `uv.exe` 的绝对路径，参数填 `run --extra desktop main.py --silent`，“起始于”填写项目的绝对路径。Linux 可将同一命令（使用 `uv` 的绝对路径）添加到桌面环境的启动应用，并将工作目录设为项目根目录。`--silent` 从不主动显示窗口；没有托盘时仍会后台调度，需从进程管理器结束。
 
+## 二进制发行包
+
+推送 `v*` 标签后，GitHub Actions 会构建并发布 `HPDSync-windows-x64.zip` 和 `HPDSync-linux-x64.tar.gz`。也可在 Actions 中手动运行 **Build HPDSync**，从运行详情下载构建产物，不会创建 Release。
+
+解压并保留整个 `HPDSync` 目录（含 `_internal`），运行 `HPDSync.exe`（Windows）或 `HPDSync`（Linux）。可在任意工作目录启动，也支持 `--silent`。发行包不包含项目 `.env`，通过界面保存的 WebDAV 凭据会写入用户应用数据目录的 `.env`。Linux 应使用与构建机兼容的发行版，并安装 Qt 所需的 X11/EGL 运行库。
+
+在目标平台复现打包：
+
+```console
+uv sync --locked --no-dev --python 3.12 --extra desktop --group build
+uv run --no-sync pyinstaller --noconfirm --onedir --windowed --name HPDSync --collect-all RinUI --add-data "ui:ui" main.py
+```
+
 ## 配置和删除行为
 
 在 **Settings → Storage endpoints** 添加、编辑或移除多个端点。本地端点填写绝对根目录；WebDAV 端点各自填写 Base URL、账号和密码。已有的 `.env` 变量 `WEBDAV_URL`、`WEBDAV_USER` 和 `WEBDAV_PASS` 属于默认的 OpenList 端点；新增端点的连接信息也都独立保存在 `.env`，不写入任务配置。

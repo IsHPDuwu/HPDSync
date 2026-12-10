@@ -1,0 +1,17 @@
+[project]
+name = "hpdsync"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["httpx", "pydantic", "loguru", "python-dotenv", "pathspec<1"]
+
+[project.optional-dependencies]
+desktop = ["PySide6", "RinUI"]
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["live: isolated OpenList integration tests"]

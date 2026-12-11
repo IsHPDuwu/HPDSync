@@ -1,6 +1,7 @@
 import asyncio
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
@@ -8,7 +9,7 @@ from uuid import uuid4
 
 from dotenv import dotenv_values, set_key, unset_key
 from loguru import logger
-from PySide6.QtCore import QObject, Property, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, Property, Qt, QTimer, QUrl, Signal, Slot
 
 from core.config import BackupTask, Config, Settings, StorageEndpoint
 from core.database import Database
@@ -23,6 +24,8 @@ WATCH_DEBOUNCE_MS = 5000
 class AppBridge(QObject):
     configChanged = Signal()
     busyChanged = Signal()
+    statusChanged = Signal()
+    logHistoryChanged = Signal()
     progressChanged = Signal(int, int)
     completed = Signal(bool, str)
     log = Signal(str)
@@ -38,12 +41,21 @@ class AppBridge(QObject):
         self.path = self.data / 'config.json'
         self.config = Config.model_validate_json(self.path.read_text(encoding='utf-8')) if self.path.exists() else Config()
         self._busy = False
+        self._active_task_id = ''
+        self._active_task_name = ''
+        self._progress_done = 0
+        self._progress_total = 0
+        self._last_status = ''
+        self._last_success = True
+        self._log_lines = deque(maxlen=500)
         self._due = {}
         self._watchers = {}
         self._watch_generation = 0
         self._pending_reruns = {}
         self._finished.connect(self._on_finished)
         self._watch_event.connect(self._on_watch_event, Qt.ConnectionType.QueuedConnection)
+        self.progressChanged.connect(self._on_progress, Qt.ConnectionType.QueuedConnection)
+        self.log.connect(self._on_log, Qt.ConnectionType.QueuedConnection)
         ready = threading.Event()
 
         def event_loop():
@@ -108,6 +120,73 @@ class AppBridge(QObject):
     @Property(bool, notify=busyChanged)
     def busy(self):
         return self._busy
+
+    @Property(str, notify=busyChanged)
+    def activeTaskId(self):
+        return self._active_task_id
+
+    @Property(str, notify=busyChanged)
+    def activeTaskName(self):
+        return self._active_task_name
+
+    @Property(int, notify=statusChanged)
+    def progressDone(self):
+        return self._progress_done
+
+    @Property(int, notify=statusChanged)
+    def progressTotal(self):
+        return self._progress_total
+
+    @Property(str, notify=statusChanged)
+    def lastStatus(self):
+        return self._last_status
+
+    @Property(bool, notify=statusChanged)
+    def lastSuccess(self):
+        return self._last_success
+
+    @Property('QStringList', notify=logHistoryChanged)
+    def logLines(self):
+        return list(self._log_lines)
+
+    @Property(str, constant=True)
+    def dataDir(self):
+        return str(self.data)
+
+    @Slot(int, int)
+    def _on_progress(self, done, total):
+        self._progress_done = done
+        self._progress_total = total
+        self.statusChanged.emit()
+
+    @Slot(str)
+    def _on_log(self, line):
+        self._log_lines.append(line)
+        self.logHistoryChanged.emit()
+
+    @Slot()
+    def clearLogs(self):
+        self._log_lines.clear()
+        self.logHistoryChanged.emit()
+
+    @Slot(str, result=str)
+    def chooseDirectory(self, initial=''):
+        from PySide6.QtWidgets import QFileDialog
+        start = initial.strip() if initial and Path(initial.strip()).exists() else str(Path.home())
+        selected = QFileDialog.getExistingDirectory(None, '选择目录', start)
+        return selected or ''
+
+    @Slot()
+    def openDataDir(self):
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.data)))
+
+    @Slot(str)
+    def copyText(self, text):
+        from PySide6.QtGui import QGuiApplication
+        clipboard = QGuiApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(text)
 
     def _save(self, config):
         pending = self.path.with_suffix('.tmp')
@@ -276,7 +355,12 @@ class AppBridge(QObject):
             return
         self._pending_reruns.pop(task_id, None)
         self._busy = True
+        self._active_task_id = task.id
+        self._active_task_name = task.name
+        self._progress_done = 0
+        self._progress_total = 0
         self.busyChanged.emit()
+        self.statusChanged.emit()
         self._due[task.id] = time.monotonic() + task.interval_minutes * 60
         asyncio.run_coroutine_threadsafe(self._run(task, self.config), self.loop)
 
@@ -323,7 +407,12 @@ class AppBridge(QObject):
     @Slot(bool, str)
     def _on_finished(self, success, message):
         self._busy = False
+        self._active_task_id = ''
+        self._active_task_name = ''
+        self._last_success = success
+        self._last_status = message
         self.busyChanged.emit()
+        self.statusChanged.emit()
         self.completed.emit(success, message)
         self._schedule()
 
